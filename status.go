@@ -38,6 +38,11 @@ func (c *Client) Status(ctx context.Context) (StatusReport, error) {
 		IsLoggedIn bool   `json:"isLoggedIn"`
 	}
 	if err := c.doer.Get(ctx, url, &raw); err != nil {
+		// Hard transport-layer failures (network, 5xx, 401/403) are
+		// returned as errors *with* the partial diagnostic report so
+		// agents can still tell which cookies are loaded. We don't
+		// promote "I got a 200 with no ZUID" to an error — that's the
+		// not-authenticated signal and Authenticated=false carries it.
 		return rep, classifyHTTPError(err)
 	}
 	zuid := raw.User.ZUID
@@ -56,9 +61,6 @@ func (c *Client) Status(ctx context.Context) (StatusReport, error) {
 	rep.UserEmail = email
 	rep.UserName = name
 	rep.Authenticated = zuid != "" || raw.User.IsLoggedIn || raw.IsLoggedIn
-	if !rep.Authenticated {
-		return rep, ErrUnauthenticated
-	}
 	return rep, nil
 }
 
@@ -88,28 +90,22 @@ func classifyHTTPError(err error) error {
 		return nil
 	}
 	if transport.IsBotBlock(err) {
-		return errorsJoin(ErrBlockedByBot, err)
+		return errors.Join(ErrBlockedByBot, err)
 	}
 	var he *transport.HTTPError
 	if errors.As(err, &he) {
 		switch he.Status {
 		case 401, 403:
-			return errorsJoin(ErrUnauthenticated, err)
+			return errors.Join(ErrUnauthenticated, err)
 		case 404:
-			return errorsJoin(ErrNotFound, err)
+			return errors.Join(ErrNotFound, err)
 		case 429:
-			return errorsJoin(ErrRateLimited, err)
+			return errors.Join(ErrRateLimited, err)
 		default:
 			if he.Status >= 500 {
-				return errorsJoin(ErrServerError, err)
+				return errors.Join(ErrServerError, err)
 			}
 		}
 	}
 	return err
-}
-
-// errorsJoin wraps inner under sentinel using errors.Join so callers
-// can match either with errors.Is.
-func errorsJoin(sentinel, inner error) error {
-	return errors.Join(sentinel, inner)
 }

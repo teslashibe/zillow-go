@@ -44,7 +44,13 @@ func (c *Client) Search(ctx context.Context, p SearchParams) (SearchResult, erro
 	for _, r := range raw.Cat1.SearchResults.ListResults {
 		out.Listings = append(out.Listings, r.toListing())
 	}
-	out.HasMore = len(out.Listings) > 0 && out.Total > len(out.Listings)*out.Page
+	// HasMore: Zillow returns at most 40 per page on this endpoint.
+	// We can compute "fetched so far" from page * pageSize and compare
+	// against Total without assuming the current page is full — the
+	// last page is often partial which would otherwise misreport.
+	const pageSize = 40
+	fetched := (out.Page - 1) * pageSize + len(out.Listings)
+	out.HasMore = len(out.Listings) > 0 && fetched < out.Total
 	return out, nil
 }
 
@@ -95,55 +101,63 @@ func (r rawListing) toListing() Listing {
 	}
 }
 
+// buildFilterState returns the inner Zillow filter-state object built
+// from a SearchFilter + SortBy. Extracted so saved-search creation can
+// reuse the exact same shape without a fragile type assertion against
+// buildSearchBody.
+func buildFilterState(f SearchFilter, sortBy string) map[string]any {
+	fs := map[string]any{}
+	addRange(fs, "price", f.MinPrice, f.MaxPrice)
+	addRange(fs, "beds", f.MinBedrooms, f.MaxBedrooms)
+	addRangeF(fs, "baths", f.MinBathrooms, f.MaxBathrooms)
+	addRange(fs, "sqft", f.MinSqft, f.MaxSqft)
+	addRange(fs, "built", f.MinYearBuilt, f.MaxYearBuilt)
+	if len(f.HomeTypes) > 0 {
+		ht := map[string]any{}
+		for _, t := range f.HomeTypes {
+			ht[string(t)] = map[string]bool{"value": true}
+		}
+		fs["ht"] = ht
+	}
+	if f.HasGarage {
+		fs["gar"] = map[string]bool{"value": true}
+	}
+	if f.OpenHouseOnly {
+		fs["openHouseFilter"] = map[string]bool{"value": true}
+	}
+	if f.NewConstruct {
+		fs["nc"] = map[string]bool{"value": true}
+	}
+	if f.PriceReduced {
+		fs["pricedReduced"] = map[string]bool{"value": true}
+	}
+	switch f.ListingStatus {
+	case StatusForRent:
+		fs["isForRent"] = map[string]bool{"value": true}
+		fs["isForSaleByAgent"] = map[string]bool{"value": false}
+		fs["isForSaleByOwner"] = map[string]bool{"value": false}
+		fs["isNewConstruction"] = map[string]bool{"value": false}
+	case StatusSold:
+		fs["isRecentlySold"] = map[string]bool{"value": true}
+		fs["isForSaleByAgent"] = map[string]bool{"value": false}
+		fs["isForSaleByOwner"] = map[string]bool{"value": false}
+	}
+	if sortBy != "" {
+		fs["sortSelection"] = map[string]string{"value": sortBy}
+	}
+	return fs
+}
+
 // buildSearchBody returns the JSON payload Zillow's
 // async-create-search-page-state endpoint expects. The shape mirrors
 // what the website's "search by query" call sends.
 func buildSearchBody(p SearchParams) map[string]any {
 	page := ifZero(p.Page, 1)
-	filterState := map[string]any{}
-	addRange(filterState, "price", p.Filter.MinPrice, p.Filter.MaxPrice)
-	addRange(filterState, "beds", p.Filter.MinBedrooms, p.Filter.MaxBedrooms)
-	addRangeF(filterState, "baths", p.Filter.MinBathrooms, p.Filter.MaxBathrooms)
-	addRange(filterState, "sqft", p.Filter.MinSqft, p.Filter.MaxSqft)
-	addRange(filterState, "built", p.Filter.MinYearBuilt, p.Filter.MaxYearBuilt)
-	if len(p.Filter.HomeTypes) > 0 {
-		ht := map[string]any{}
-		for _, t := range p.Filter.HomeTypes {
-			ht[string(t)] = map[string]bool{"value": true}
-		}
-		filterState["ht"] = ht
-	}
-	if p.Filter.HasGarage {
-		filterState["gar"] = map[string]bool{"value": true}
-	}
-	if p.Filter.OpenHouseOnly {
-		filterState["openHouseFilter"] = map[string]bool{"value": true}
-	}
-	if p.Filter.NewConstruct {
-		filterState["nc"] = map[string]bool{"value": true}
-	}
-	if p.Filter.PriceReduced {
-		filterState["pricedReduced"] = map[string]bool{"value": true}
-	}
-	switch p.Filter.ListingStatus {
-	case StatusForRent:
-		filterState["isForRent"] = map[string]bool{"value": true}
-		filterState["isForSaleByAgent"] = map[string]bool{"value": false}
-		filterState["isForSaleByOwner"] = map[string]bool{"value": false}
-		filterState["isNewConstruction"] = map[string]bool{"value": false}
-	case StatusSold:
-		filterState["isRecentlySold"] = map[string]bool{"value": true}
-		filterState["isForSaleByAgent"] = map[string]bool{"value": false}
-		filterState["isForSaleByOwner"] = map[string]bool{"value": false}
-	}
-	if p.SortBy != "" {
-		filterState["sortSelection"] = map[string]string{"value": p.SortBy}
-	}
 	searchQuery := map[string]any{
-		"pagination":         map[string]any{"currentPage": page},
-		"isMapVisible":       true,
-		"isListVisible":      true,
-		"filterState":        filterState,
+		"pagination":    map[string]any{"currentPage": page},
+		"isMapVisible":  true,
+		"isListVisible": true,
+		"filterState":   buildFilterState(p.Filter, p.SortBy),
 	}
 	if p.MapBounds != (MapBounds{}) {
 		searchQuery["mapBounds"] = map[string]float64{

@@ -14,10 +14,10 @@
 package zillow
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -111,13 +111,30 @@ type Config struct {
 // Client talks to Zillow on behalf of a single authenticated session.
 // Methods are safe for concurrent use.
 type Client struct {
-	doer         *transport.Doer
-	confirmWrite bool
-	dryRun       bool
-	endpoints    map[EndpointKey]string
+	doer                *transport.Doer
+	confirmWrite        bool
+	dryRun              bool
+	endpoints           map[EndpointKey]string
+	unknownEndpointKeys []string
+	propertyQueryID     string
 
 	mu     sync.RWMutex
 	closed bool
+}
+
+// RateLimitState is re-exported from the transport layer so callers
+// can introspect adaptive-rate-limit state without depending on the
+// internal package.
+type RateLimitState = transport.RateLimitState
+
+// RateLimit returns a snapshot of the most recently observed
+// rate-limit headers. Use this to back off in agent loops when
+// IsLimited() is true.
+func (c *Client) RateLimit() RateLimitState {
+	if c.doer == nil {
+		return RateLimitState{}
+	}
+	return c.doer.RateLimit()
 }
 
 // New constructs a Client.
@@ -141,9 +158,10 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 		MinGap:    750 * time.Millisecond,
 	})
 	c := &Client{
-		doer:         doer,
-		confirmWrite: true,
-		endpoints:    cloneEndpoints(),
+		doer:            doer,
+		confirmWrite:    true,
+		endpoints:       cloneEndpoints(),
+		propertyQueryID: defaultPropertyQueryID,
 	}
 	for k, v := range cfg.Endpoints {
 		if v != "" {
@@ -172,7 +190,9 @@ func WithDryRun(dry bool) Option {
 }
 
 // WithRequestRate sets the minimum gap between outbound requests
-// (token-bucket style). Lower values are more aggressive; default 750ms.
+// (token-bucket style). Server-supplied RateLimit-* / Retry-After
+// headers can extend this gap adaptively but never shorten it.
+// Default 750ms.
 func WithRequestRate(minGap time.Duration) Option {
 	return func(c *Client) {
 		if minGap > 0 {
@@ -181,16 +201,47 @@ func WithRequestRate(minGap time.Duration) Option {
 	}
 }
 
+// WithPropertyQueryID overrides the GraphQL queryId the client sends
+// to the property endpoint. Zillow rotates these periodically; pin
+// against your network trace if GetProperty starts returning
+// ErrEndpointDrift. Empty string keeps the package default.
+func WithPropertyQueryID(id string) Option {
+	return func(c *Client) {
+		if id != "" {
+			c.propertyQueryID = id
+		}
+	}
+}
+
 // WithEndpoints replaces individual endpoint URLs. Keys not present in
-// the map keep the default.
+// the map keep the default. Unknown keys are silently dropped *and*
+// recorded in [Client.UnknownEndpointKeys] so callers can surface a
+// configuration warning at startup.
 func WithEndpoints(m map[EndpointKey]string) Option {
 	return func(c *Client) {
 		for k, v := range m {
-			if v != "" {
-				c.endpoints[k] = v
+			if v == "" {
+				continue
 			}
+			if _, ok := defaultEndpoints[k]; !ok {
+				c.unknownEndpointKeys = append(c.unknownEndpointKeys, string(k))
+				continue
+			}
+			c.endpoints[k] = v
 		}
 	}
+}
+
+// UnknownEndpointKeys returns the names of keys passed to
+// [WithEndpoints] that don't correspond to any [EndpointKey] constant.
+// Empty when configuration is clean. Useful as a startup check.
+func (c *Client) UnknownEndpointKeys() []string {
+	if len(c.unknownEndpointKeys) == 0 {
+		return nil
+	}
+	out := make([]string, len(c.unknownEndpointKeys))
+	copy(out, c.unknownEndpointKeys)
+	return out
 }
 
 // Close releases resources. Currently a no-op beyond marking closed.
@@ -202,7 +253,9 @@ func (c *Client) Close() error {
 }
 
 // endpoint returns the URL for k, with {id} placeholders replaced from
-// repl. Returns ErrUnknownEndpoint when k is unrecognised.
+// repl. Substitution values are PathEscape'd so a hostile thread/app ID
+// can't escape the URL template. Returns ErrUnknownEndpoint when k is
+// unrecognised.
 func (c *Client) endpoint(k EndpointKey, repl ...string) (string, error) {
 	u, ok := c.endpoints[k]
 	if !ok || u == "" {
@@ -212,7 +265,7 @@ func (c *Client) endpoint(k EndpointKey, repl ...string) (string, error) {
 		return "", fmt.Errorf("zillow: endpoint substitution requires key/value pairs")
 	}
 	for i := 0; i < len(repl); i += 2 {
-		u = strings.ReplaceAll(u, "{"+repl[i]+"}", repl[i+1])
+		u = strings.ReplaceAll(u, "{"+repl[i]+"}", url.PathEscape(repl[i+1]))
 	}
 	return u, nil
 }
@@ -258,9 +311,24 @@ func buildCookieJar(cfg Config) (http.CookieJar, error) {
 	if len(cookies) == 0 {
 		return nil, ErrNoCookies
 	}
-	for _, host := range []string{"https://www.zillow.com", "https://zillow.com"} {
-		u, _ := transport.ParseURL(host)
-		jar.SetCookies(u, cookies)
+	wwwURL, _ := transport.ParseURL("https://www.zillow.com/")
+	apexURL, _ := transport.ParseURL("https://zillow.com/")
+	// Partition cookies by where they should live in the jar so
+	// host-only and subdomain-wide entries land correctly.
+	var hostOnly, wide []*http.Cookie
+	for _, ck := range cookies {
+		if ck.Domain == "" {
+			hostOnly = append(hostOnly, ck)
+		} else {
+			wide = append(wide, ck)
+		}
+	}
+	if len(hostOnly) > 0 {
+		jar.SetCookies(wwwURL, hostOnly)
+	}
+	if len(wide) > 0 {
+		jar.SetCookies(wwwURL, wide)
+		jar.SetCookies(apexURL, wide)
 	}
 	return jar, nil
 }
@@ -298,5 +366,8 @@ func resolveCookieSource(cfg Config) (cookieSource, string, error) {
 const defaultUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) " +
 	"AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 
-// keep errors.Is in import set without an underscore import.
-var _ = errors.Is
+// defaultPropertyQueryID is the GraphQL queryId used by GetProperty.
+// Zillow rotates these; override with WithPropertyQueryID if drift
+// causes ErrEndpointDrift.
+const defaultPropertyQueryID = "5dba8c87f4af5c5d4b3b8b3a8c4f6e9b"
+

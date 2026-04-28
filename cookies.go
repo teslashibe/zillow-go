@@ -10,36 +10,34 @@ import (
 )
 
 // parseCookies converts either a Netscape cookies.txt or an inline
-// "Cookie: …" header value into []*http.Cookie. Heuristic: if the input
-// contains a tab or starts with "# Netscape", treat it as Netscape;
-// else parse as a header.
+// "Cookie: …" header value into []*http.Cookie. The parser is chosen
+// strictly by source — files are always Netscape, headers/env are
+// always inline — so a stray tab in a header value can't trick us.
 func parseCookies(src cookieSource, raw string) ([]*http.Cookie, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil, nil
 	}
-	switch {
-	case src == cookieSourceFile,
-		strings.HasPrefix(raw, "# Netscape"),
-		strings.Contains(firstNonBlankLine(raw), "\t"):
+	switch src {
+	case cookieSourceFile:
 		return parseNetscapeCookies(raw)
+	case cookieSourceHeader, cookieSourceEnv:
+		return parseCookieHeader(raw), nil
 	default:
+		// Best-effort heuristic for callers using parseCookies directly.
+		if strings.HasPrefix(raw, "# Netscape") {
+			return parseNetscapeCookies(raw)
+		}
 		return parseCookieHeader(raw), nil
 	}
 }
 
-func firstNonBlankLine(s string) string {
-	for _, line := range strings.Split(s, "\n") {
-		t := strings.TrimSpace(line)
-		if t != "" && !strings.HasPrefix(t, "#") {
-			return line
-		}
-	}
-	return ""
-}
-
-// parseCookieHeader parses "name=value; name2=value2; …" into cookies
-// scoped to .zillow.com. Lenient on whitespace.
+// parseCookieHeader parses "name=value; name2=value2; …". Cookies with
+// the __Host- prefix are returned as host-only (no Domain, Secure,
+// Path=/), per RFC 6265bis. Cookies that the browser would send only to
+// www.zillow.com (session cookies that look host-bound) are tagged with
+// hostOnly so the caller can install them under the right URL. All
+// other cookies are scoped to .zillow.com (subdomain-wide).
 func parseCookieHeader(h string) []*http.Cookie {
 	var out []*http.Cookie
 	for _, part := range strings.Split(h, ";") {
@@ -56,14 +54,46 @@ func parseCookieHeader(h string) []*http.Cookie {
 		if name == "" {
 			continue
 		}
-		out = append(out, &http.Cookie{
-			Name:   name,
-			Value:  val,
-			Path:   "/",
-			Domain: ".zillow.com",
-		})
+		out = append(out, buildCookie(name, val))
 	}
 	return out
+}
+
+// buildCookie constructs an http.Cookie with sensible defaults for the
+// Zillow domain rules.
+func buildCookie(name, value string) *http.Cookie {
+	c := &http.Cookie{
+		Name:  name,
+		Value: value,
+		Path:  "/",
+	}
+	switch {
+	case strings.HasPrefix(name, "__Host-"):
+		// __Host- cookies MUST be Secure, Path=/, and have no Domain.
+		c.Secure = true
+		// no Domain — host-only by definition
+	case isWWWOnlyCookie(name):
+		// Server-bound session cookies that the browser only sends to
+		// www.zillow.com. Leave Domain unset so the jar treats them as
+		// host-only when we install via the www.zillow.com URL.
+		c.Secure = true
+	default:
+		c.Domain = ".zillow.com"
+	}
+	return c
+}
+
+// isWWWOnlyCookie returns true for cookies the browser scopes to
+// www.zillow.com only (no leading dot in the Set-Cookie). These need
+// to be installed under https://www.zillow.com without a Domain attr.
+func isWWWOnlyCookie(name string) bool {
+	switch name {
+	case "ZILLOW_SID", "ZILLOW_SSID", "JSESSIONID", "loginmemento",
+		"userid", "AWSALB", "AWSALBCORS", "zgcus_aeut", "zgcus_lbut",
+		"zgcus_ludi":
+		return true
+	}
+	return false
 }
 
 // parseNetscapeCookies parses the Netscape cookies.txt format that
@@ -103,14 +133,25 @@ func parseNetscapeCookies(raw string) ([]*http.Cookie, error) {
 		if name == "" {
 			continue
 		}
-		out = append(out, &http.Cookie{
-			Name:    name,
-			Value:   value,
-			Path:    path,
-			Domain:  domain,
-			Secure:  secure,
-			Expires: expires,
-		})
+		c := buildCookie(name, value)
+		if path != "" {
+			c.Path = path
+		}
+		if !expires.IsZero() {
+			c.Expires = expires
+		}
+		// Honour the explicit Netscape domain unless this is a
+		// __Host- cookie (which must be host-only) or a known
+		// www-only session cookie.
+		if !strings.HasPrefix(name, "__Host-") && !isWWWOnlyCookie(name) {
+			if strings.HasPrefix(domain, ".") || strings.Contains(domain, "zillow") {
+				c.Domain = domain
+			}
+		}
+		if secure {
+			c.Secure = true
+		}
+		out = append(out, c)
 	}
 	if err := sc.Err(); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrCookieParse, err)

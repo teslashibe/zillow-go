@@ -24,13 +24,14 @@ import (
 // HTTPError is returned by Do/JSON when the server replies with a
 // non-2xx status. The body is captured verbatim (truncated to MaxBody)
 // for diagnostics. PXBlocked is true when the response carried the
-// x-px-blocked header (PerimeterX challenge).
+// x-px-blocked header (PerimeterX challenge). Retry holds the
+// server-suggested wait from the Retry-After header, or 0.
 type HTTPError struct {
 	URL       string
 	Status    int
 	Body      string
 	PXBlocked bool
-	Retry     time.Duration // server-suggested wait, 0 if none
+	Retry     time.Duration
 }
 
 func (e *HTTPError) Error() string {
@@ -54,7 +55,7 @@ type Options struct {
 	UserAgent  string
 	Timeout    time.Duration
 	MinGap     time.Duration
-	MaxRetries int           // 0 = use default (3); set to 1 to disable retries
+	MaxRetries int           // 0 = default (3); set to 1 to disable retries
 	RetryBase  time.Duration // exponential backoff base; 0 = default 500ms
 }
 
@@ -98,15 +99,14 @@ type Doer struct {
 	maxRetries int
 	retryBase  time.Duration
 
-	// gateMu protects nextEarliest. We never hold it across a sleep —
-	// each goroutine reserves its slot under the mutex, releases the
-	// mutex, then waits.
-	gateMu        sync.Mutex
-	nextEarliest  time.Time
-	minGap        time.Duration
-
-	rlMu  sync.Mutex
-	rl    RateLimitState
+	// One mutex protects the rate-limit slot reservation, the static
+	// floor, and the latest RateLimitState. Everything inside the
+	// critical section is fast (math + map writes) — we never hold
+	// the mutex across a sleep or a network call.
+	mu           sync.Mutex
+	nextEarliest time.Time
+	minGap       time.Duration
+	rl           RateLimitState
 }
 
 // New constructs a Doer.
@@ -148,28 +148,25 @@ func (d *Doer) CookiesFor(u *url.URL) []*http.Cookie {
 
 // SetMinGap updates the static floor for inter-request spacing.
 func (d *Doer) SetMinGap(g time.Duration) {
-	d.gateMu.Lock()
-	if g > 0 {
-		d.minGap = g
+	if g <= 0 {
+		return
 	}
-	d.gateMu.Unlock()
+	d.mu.Lock()
+	d.minGap = g
+	d.mu.Unlock()
 }
 
 // RateLimit returns a snapshot of the most recently observed
 // rate-limit state.
 func (d *Doer) RateLimit() RateLimitState {
-	d.rlMu.Lock()
-	defer d.rlMu.Unlock()
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	return d.rl
 }
 
 // Get convenience for GET + JSON unmarshal into out.
 func (d *Doer) Get(ctx context.Context, urlStr string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlStr, nil)
-	if err != nil {
-		return err
-	}
-	return d.JSON(req, out)
+	return d.doWithRetry(ctx, http.MethodGet, urlStr, nil, false, out)
 }
 
 // PostJSON marshals body as JSON and POSTs it; unmarshals reply into out.
@@ -184,11 +181,7 @@ func (d *Doer) PutJSON(ctx context.Context, urlStr string, body, out any) error 
 
 // Delete convenience.
 func (d *Doer) Delete(ctx context.Context, urlStr string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, urlStr, nil)
-	if err != nil {
-		return err
-	}
-	return d.JSON(req, out)
+	return d.doWithRetry(ctx, http.MethodDelete, urlStr, nil, false, out)
 }
 
 func (d *Doer) bodyMethod(ctx context.Context, method, urlStr string, body, out any) error {
@@ -200,18 +193,14 @@ func (d *Doer) bodyMethod(ctx context.Context, method, urlStr string, body, out 
 			return fmt.Errorf("transport: marshal body: %w", err)
 		}
 	}
-	// We need a fresh body Reader for each retry attempt — http.Request
-	// drains the body on the first call. doWithRetry handles this by
-	// re-wrapping `raw` per attempt.
 	return d.doWithRetry(ctx, method, urlStr, raw, true, out)
 }
 
 // JSON applies headers + rate gate, performs the request (with retry
-// on 429/5xx), and on 2xx unmarshals the body into out. out may be nil
-// to discard the body. On non-2xx after exhausting retries returns
-// *HTTPError.
+// on 429/5xx), and on 2xx unmarshals the body into out. Provided for
+// callers that need full control over the *http.Request — drains the
+// body up-front so retries can replay it.
 func (d *Doer) JSON(req *http.Request, out any) error {
-	// Capture body so we can replay on retry.
 	var raw []byte
 	if req.Body != nil {
 		var err error
@@ -247,7 +236,6 @@ func (d *Doer) doWithRetry(ctx context.Context, method, urlStr string, body []by
 			}
 		}
 
-		// Build a fresh request per attempt.
 		var rdr io.Reader
 		if body != nil {
 			rdr = bytes.NewReader(body)
@@ -268,14 +256,20 @@ func (d *Doer) doWithRetry(ctx context.Context, method, urlStr string, body []by
 		resp, err := d.client.Do(req)
 		if err != nil {
 			lastErr = fmt.Errorf("transport: do %s %s: %w", method, urlStr, err)
+			// Network errors are retryable up to maxRetries.
 			continue
 		}
 		// Always update rate-limit state from the response, even on errors.
 		d.updateRateLimitFromHeaders(resp.Header)
 
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			defer resp.Body.Close()
-			payload, _ := io.ReadAll(io.LimitReader(resp.Body, MaxBody))
+			// 2xx: read the full body — search/property responses are
+			// often >100KB and truncating silently corrupts JSON.
+			payload, readErr := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if readErr != nil {
+				return fmt.Errorf("transport: read body: %w", readErr)
+			}
 			if out == nil || len(payload) == 0 {
 				return nil
 			}
@@ -285,13 +279,16 @@ func (d *Doer) doWithRetry(ctx context.Context, method, urlStr string, body []by
 			return nil
 		}
 
-		// Non-2xx: capture body, build HTTPError, decide retry.
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, MaxBody))
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, MaxBody))
+		// Drain the rest so the connection can return to the keep-alive
+		// pool — important under PerimeterX, which scores fresh
+		// connections more harshly.
+		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 		he := &HTTPError{
 			URL:       urlStr,
 			Status:    resp.StatusCode,
-			Body:      string(body),
+			Body:      string(respBody),
 			PXBlocked: resp.Header.Get("x-px-blocked") == "1",
 			Retry:     parseRetryAfter(resp.Header.Get("Retry-After")),
 		}
@@ -308,14 +305,14 @@ func (d *Doer) backoff(attempt int) time.Duration {
 }
 
 // shouldRetry reports whether a transport-level retry is worth trying.
-// 429 (with or without Retry-After) and 5xx are retryable; everything
-// else (including 4xx and PerimeterX 403) bubbles up immediately.
+// 429 (with or without Retry-After) and 5xx are retryable; PerimeterX
+// blocks and other 4xx bubble up immediately.
 func shouldRetry(he *HTTPError) bool {
 	if he == nil {
 		return false
 	}
 	if he.PXBlocked {
-		return false // PerimeterX won't change in a few seconds; surface the block.
+		return false
 	}
 	switch {
 	case he.Status == http.StatusTooManyRequests:
@@ -353,28 +350,27 @@ func (d *Doer) applyHeaders(req *http.Request) {
 		req.Header.Set("Sec-Fetch-Mode", "cors")
 	}
 	// Zillow's JSON endpoints often check for an XHR-like marker and
-	// otherwise respond with marketing HTML — set this for non-GET.
+	// otherwise respond with marketing HTML — set it for non-GET.
 	if req.Method != http.MethodGet && req.Header.Get("X-Requested-With") == "" {
 		req.Header.Set("X-Requested-With", "XMLHttpRequest")
 	}
 }
 
 // gate reserves the next outbound-request slot under a short critical
-// section, then waits OUTSIDE the mutex. This lets concurrent
-// goroutines queue without serialising the entire process behind one
-// sleeping caller.
+// section, then waits OUTSIDE the mutex. Concurrent goroutines queue
+// without serialising the entire process behind one sleeping caller.
 func (d *Doer) gate(ctx context.Context) error {
-	d.gateMu.Lock()
-	gap := d.adaptiveGap()
+	d.mu.Lock()
+	gap := d.adaptiveGapLocked()
 	now := time.Now()
-	earliest := d.nextEarliest
-	if earliest.Before(now) {
-		earliest = now
+	if d.nextEarliest.Before(now) {
+		d.nextEarliest = now
 	}
-	wait := time.Until(earliest)
-	d.nextEarliest = earliest.Add(gap)
-	d.gateMu.Unlock()
+	mySlot := d.nextEarliest
+	d.nextEarliest = mySlot.Add(gap)
+	d.mu.Unlock()
 
+	wait := time.Until(mySlot)
 	if wait <= 0 {
 		return nil
 	}
@@ -386,25 +382,20 @@ func (d *Doer) gate(ctx context.Context) error {
 	}
 }
 
-// adaptiveGap returns the desired gap before the NEXT request leaves
-// the wire, derived from the most recent RateLimitState. Falls back to
-// the static minGap.
-//
-// Caller must hold gateMu (we also touch minGap there).
-func (d *Doer) adaptiveGap() time.Duration {
-	d.rlMu.Lock()
+// adaptiveGapLocked returns the desired gap before the NEXT request
+// leaves the wire, derived from the current RateLimitState. Falls back
+// to the static minGap. Caller must hold d.mu.
+func (d *Doer) adaptiveGapLocked() time.Duration {
 	rs := d.rl
-	d.rlMu.Unlock()
-
 	if rs.Remaining == 0 && !rs.Reset.IsZero() {
-		if d := time.Until(rs.Reset); d > 0 {
-			return d + 50*time.Millisecond
+		if remaining := time.Until(rs.Reset); remaining > 0 {
+			return remaining + 50*time.Millisecond
 		}
 	}
 	if rs.Remaining > 0 && !rs.Reset.IsZero() {
-		if d := time.Until(rs.Reset); d > 0 {
-			spread := d / time.Duration(float64(rs.Remaining)*0.9)
-			if spread > d {
+		if remaining := time.Until(rs.Reset); remaining > 0 {
+			spread := remaining / time.Duration(float64(rs.Remaining)*0.9)
+			if spread > d.minGap {
 				return spread
 			}
 		}
@@ -413,12 +404,13 @@ func (d *Doer) adaptiveGap() time.Duration {
 }
 
 // updateRateLimitFromHeaders reads any rate-limit-related headers and
-// stores the latest snapshot. Looks for both the IETF draft
-// "RateLimit-*" form and the older "X-RateLimit-*" / "X-Rate-Limit-*"
-// vendor variants.
+// stores the latest snapshot. Recognises the IETF draft "RateLimit-*"
+// form and the older "X-RateLimit-*" / "X-Rate-Limit-*" vendor
+// variants. Honours Retry-After by pushing nextEarliest forward so
+// the next gate() call respects the server's suggested wait.
 func (d *Doer) updateRateLimitFromHeaders(h http.Header) {
-	d.rlMu.Lock()
-	defer d.rlMu.Unlock()
+	d.mu.Lock()
+	defer d.mu.Unlock()
 
 	if v := rlHeader(h, "Limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -441,15 +433,11 @@ func (d *Doer) updateRateLimitFromHeaders(h http.Header) {
 	}
 	if v := h.Get("Retry-After"); v != "" {
 		d.rl.RetryAfter = parseRetryAfter(v)
-		// Push out the gate so the *next* request honours Retry-After
-		// even if the caller never inspects RateLimitState directly.
-		if wait := d.rl.RetryAfter; wait > 0 {
-			earliest := time.Now().Add(wait)
-			d.gateMu.Lock()
+		if d.rl.RetryAfter > 0 {
+			earliest := time.Now().Add(d.rl.RetryAfter)
 			if d.nextEarliest.Before(earliest) {
 				d.nextEarliest = earliest
 			}
-			d.gateMu.Unlock()
 		}
 	} else {
 		d.rl.RetryAfter = 0
@@ -476,6 +464,8 @@ func parseRetryAfter(v string) time.Duration {
 		return 0
 	}
 	if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+		// Heuristic: very large integers are unix timestamps (some
+		// CDNs emit absolute epoch seconds in Retry-After).
 		if n > 1_000_000_000 {
 			if d := time.Until(time.Unix(n, 0)); d > 0 {
 				return d
@@ -494,7 +484,7 @@ func parseRetryAfter(v string) time.Duration {
 
 // IsBotBlock returns true when err looks like a PerimeterX challenge.
 // Primary signal is the x-px-blocked: 1 response header (set by Zillow's
-// CloudFront edge); we fall back to body sniffing for safety.
+// CloudFront edge); falls back to body sniffing for safety.
 func IsBotBlock(err error) bool {
 	var he *HTTPError
 	if !errors.As(err, &he) {

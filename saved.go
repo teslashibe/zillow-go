@@ -149,7 +149,7 @@ func (c *Client) CreateSavedSearch(ctx context.Context, p CreateSavedSearchParam
 	body := map[string]any{
 		"name":         p.Name,
 		"query":        p.Query,
-		"filterState":  buildSearchBody(SearchParams{Query: p.Query, Filter: p.Filter})["searchQueryState"].(map[string]any)["filterState"],
+		"filterState":  buildFilterState(p.Filter, ""),
 		"alertCadence": p.AlertCadence,
 	}
 	var resp struct {

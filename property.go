@@ -32,7 +32,7 @@ func (c *Client) GetProperty(ctx context.Context, zpid string) (Property, error)
 			},
 		},
 		"clientVersion": "home-details/6.0.0.0.master.f23b8b9",
-		"queryId":       "5dba8c87f4af5c5d4b3b8b3a8c4f6e9b",
+		"queryId":       c.propertyQueryID,
 	}
 	var raw struct {
 		Data struct {

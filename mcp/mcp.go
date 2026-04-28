@@ -20,10 +20,11 @@ func (Provider) Platform() string { return "zillow" }
 // Tools returns every zillow-go MCP tool, in registration order.
 func (Provider) Tools() []mcptool.Tool {
 	out := make([]mcptool.Tool, 0,
-		len(statusTools)+len(searchTools)+len(propertyTools)+
-			len(savedTools)+len(inboxTools)+len(agentTools)+
-			len(rentalTools))
+		len(statusTools)+len(rateLimitTools)+len(searchTools)+
+			len(propertyTools)+len(savedTools)+len(inboxTools)+
+			len(agentTools)+len(rentalTools))
 	out = append(out, statusTools...)
+	out = append(out, rateLimitTools...)
 	out = append(out, searchTools...)
 	out = append(out, propertyTools...)
 	out = append(out, savedTools...)

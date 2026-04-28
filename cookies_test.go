@@ -3,18 +3,30 @@ package zillow
 import "testing"
 
 func TestParseCookieHeader(t *testing.T) {
-	in := "ZILLOW_SID=abc; ZILLOW_SSID=def ;loginmemento=ghi;  =bad ;  ;"
+	in := "ZILLOW_SID=abc; ZILLOW_SSID=def ;loginmemento=ghi;  =bad ;  ; _gid=zzz"
 	got := parseCookieHeader(in)
-	want := map[string]string{"ZILLOW_SID": "abc", "ZILLOW_SSID": "def", "loginmemento": "ghi"}
-	if len(got) != len(want) {
-		t.Fatalf("len=%d, want %d (%+v)", len(got), len(want), got)
+	wantValues := map[string]string{
+		"ZILLOW_SID": "abc", "ZILLOW_SSID": "def",
+		"loginmemento": "ghi", "_gid": "zzz",
+	}
+	if len(got) != len(wantValues) {
+		t.Fatalf("len=%d, want %d (%+v)", len(got), len(wantValues), got)
 	}
 	for _, c := range got {
-		if want[c.Name] != c.Value {
-			t.Errorf("cookie %s=%q, want %q", c.Name, c.Value, want[c.Name])
+		if wantValues[c.Name] != c.Value {
+			t.Errorf("cookie %s=%q, want %q", c.Name, c.Value, wantValues[c.Name])
 		}
-		if c.Domain != ".zillow.com" {
-			t.Errorf("cookie %s domain=%q, want .zillow.com", c.Name, c.Domain)
+		// www-only session cookies are host-only (Domain=""); the
+		// generic _gid is subdomain-wide (Domain=".zillow.com").
+		switch c.Name {
+		case "ZILLOW_SID", "ZILLOW_SSID", "loginmemento":
+			if c.Domain != "" {
+				t.Errorf("%s should be host-only, got Domain=%q", c.Name, c.Domain)
+			}
+		case "_gid":
+			if c.Domain != ".zillow.com" {
+				t.Errorf("_gid should be subdomain-wide, got Domain=%q", c.Domain)
+			}
 		}
 	}
 }
@@ -36,8 +48,14 @@ func TestParseNetscapeCookies(t *testing.T) {
 	if got[0].Name != "ZILLOW_SID" || got[0].Value != "abc" || !got[0].Secure {
 		t.Errorf("got[0] = %+v", got[0])
 	}
-	if got[1].Secure {
-		t.Errorf("got[1] should not be secure: %+v", got[1])
+	// ZILLOW_SSID is in isWWWOnlyCookie, so it's force-Secured even
+	// when the Netscape file flagged it as FALSE — this is correct
+	// behaviour (the live Zillow cookie is Secure).
+	if got[1].Name != "ZILLOW_SSID" || !got[1].Secure {
+		t.Errorf("got[1] should be Secure (www-only cookie): %+v", got[1])
+	}
+	if got[1].Domain != "" {
+		t.Errorf("got[1] should be host-only (no Domain), got Domain=%q", got[1].Domain)
 	}
 }
 
