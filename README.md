@@ -19,11 +19,14 @@ browser headers. There are three layers:
 ```
 ┌──────────────────────────────┐
 │ MCP tools (zillow_*)         │   thin wrappers over Client methods
+│                              │   (planned; see "V1 status" below)
 ├──────────────────────────────┤
 │ Client                       │   typed methods (Search, Inbox, …)
 ├──────────────────────────────┤
 │ internal/transport.Doer      │   cookie jar, browser headers,
-│                              │   PerimeterX-aware retry, JSON helpers
+│                              │   header-aware adaptive rate limit
+│                              │   + retry, PerimeterX detection,
+│                              │   JSON helpers
 └──────────────────────────────┘
             │
             ▼
@@ -112,8 +115,11 @@ _ = client.InboxSendMessage(ctx, zillow.InboxSendParams{
 
 ## Capability surface
 
-### V1 (read)
-| Method | Tool |
+### Shipped (consumer surface)
+
+Read methods:
+
+| Method | MCP tool (planned) |
 |---|---|
 | `Status` | `zillow_status` |
 | `Search` | `zillow_search` |
@@ -123,21 +129,25 @@ _ = client.InboxSendMessage(ctx, zillow.InboxSendParams{
 | `SavedSearches` | `zillow_saved_searches` |
 | `InboxListThreads` | `zillow_inbox_list_threads` |
 | `InboxGetThread` | `zillow_inbox_get_thread` |
-| `RentalListListings` | `zillow_rental_list_listings` |
-| `RentalListApplications` | `zillow_rental_list_applications` |
-| `RentalInboxListThreads` | `zillow_rental_inbox_list_threads` |
-| `RentalInboxGetThread` | `zillow_rental_inbox_get_thread` |
 
-### V1 (write — confirm-gated)
-| Method | Tool |
+Write methods (confirm-gated by default — see `WithRequireConfirm`):
+
+| Method | MCP tool (planned) |
 |---|---|
 | `SaveHome` / `UnsaveHome` | `zillow_save_home`, `zillow_unsave_home` |
 | `CreateSavedSearch` / `DeleteSavedSearch` | `zillow_create_saved_search`, `zillow_delete_saved_search` |
 | `InboxSendMessage` | `zillow_inbox_send_message` |
 | `InboxMarkRead` | `zillow_inbox_mark_read` |
 | `ContactAgent` | `zillow_contact_agent` |
-| `RentalApplicationDecision` | `zillow_rental_application_decision` |
-| `RentalInboxSendMessage` | `zillow_rental_inbox_send_message` |
+
+### Not yet shipped
+
+The Rental Manager surface (`RentalListListings`, `RentalListApplications`,
+`RentalInboxListThreads`, `RentalInboxGetThread`,
+`RentalApplicationDecision`, `RentalInboxSendMessage`) and the MCP tool
+wrappers under `mcp/` are tracked but not present in this revision —
+endpoint shapes need to be captured from a logged-in Rental Manager
+session before they can be implemented honestly.
 
 ## Safety knobs
 
@@ -145,16 +155,45 @@ _ = client.InboxSendMessage(ctx, zillow.InboxSendParams{
   `confirm=true` from the caller.
 - `WithDryRun(true)` — write tools log the would-be request and return
   success without hitting the network. Useful for agent dev.
-- `WithRequestRate(n)` — token-bucket rate limit (default 1 req / 750ms)
-  to keep PerimeterX from challenging us.
-- `WithEndpoints(map[string]string)` — override any private URL if
-  Zillow has rotated it; lets you fix discovery drift without a release.
+- `WithRequestRate(n)` — minimum gap between outbound requests (default
+  1 req / 750ms). Server-supplied `RateLimit-*` and `Retry-After`
+  headers can extend this gap adaptively; they never shorten it.
+- `WithPropertyQueryID(id)` — pin the GraphQL queryId used by
+  `GetProperty` against your own network trace if Zillow rotates it.
+- `WithEndpoints(map[EndpointKey]string)` — override any private URL
+  shape if Zillow has rotated it.
 
-## Drift prevention
+## Rate limiting
 
-`mcp/mcp_test.go` runs `mcptool.Coverage` over `*zillow.Client`. Any
-new exported method that isn't wrapped by an MCP tool or listed in
-`mcp.Excluded` (with a reason) fails the build.
+`Client.RateLimit()` returns the latest snapshot of any `Retry-After`,
+`RateLimit-*`, `X-RateLimit-*` headers Zillow sent back. Use it to
+back off in agent loops:
+
+```go
+if rl := client.RateLimit(); rl.IsLimited() {
+    time.Sleep(rl.ResetIn())
+}
+```
+
+Internally the transport:
+
+- pushes the next outbound slot forward when `Retry-After` is set,
+  so even callers that never inspect `RateLimit()` honour it;
+- retries 429 and 5xx responses up to `MaxRetries` (default 3) with
+  exponential backoff capped at the server-suggested `Retry-After`
+  if larger;
+- treats `x-px-blocked: 1` (Zillow's PerimeterX edge marker) as a
+  non-retryable, surface-immediately bot block, so we don't waste
+  retries on a CAPTCHA challenge.
+
+## Drift prevention (planned)
+
+`mcp/mcp_test.go` will run `mcptool.Coverage` over `*zillow.Client`
+once the MCP wrappers ship — any new exported method that isn't
+wrapped by an MCP tool or listed in `mcp.Excluded` (with a reason)
+fails the build. Until then, drift is caught by the per-endpoint
+overrides above and by `Client.RateLimit()` exposing rate-limit
+state for callers to inspect.
 
 ## Limitations & known follow-ups
 
