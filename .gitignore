@@ -1,0 +1,18 @@
+# Build output
+*.test
+*.out
+/coverage.out
+/vendor/
+.idea/
+.vscode/
+.DS_Store
+
+# Cookies / credentials — NEVER commit these
+cookies.txt
+cookies.json
+*.cookies
+.zillow.cookies
+.env
+.env.*
+!.env.example
+secrets/
