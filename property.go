@@ -24,10 +24,10 @@ func (c *Client) GetProperty(ctx context.Context, zpid string) (Property, error)
 	body := map[string]any{
 		"operationName": "ForSaleShopperPlatformFullRenderQuery",
 		"variables": map[string]any{
-			"zpid":         atoiOr(zpid, 0),
+			"zpid": atoiOr(zpid, 0),
 			"contactFormRenderParameter": map[string]any{
-				"zpid":         atoiOr(zpid, 0),
-				"platform":     "desktop",
+				"zpid":           atoiOr(zpid, 0),
+				"platform":       "desktop",
 				"isDoubleScroll": true,
 			},
 		},

@@ -49,30 +49,30 @@ func (c *Client) Search(ctx context.Context, p SearchParams) (SearchResult, erro
 	// against Total without assuming the current page is full — the
 	// last page is often partial which would otherwise misreport.
 	const pageSize = 40
-	fetched := (out.Page - 1) * pageSize + len(out.Listings)
+	fetched := (out.Page-1)*pageSize + len(out.Listings)
 	out.HasMore = len(out.Listings) > 0 && fetched < out.Total
 	return out, nil
 }
 
 type rawListing struct {
-	ZPID              json.Number `json:"zpid"`
-	Address           string      `json:"address"`
-	AddressStreet     string      `json:"addressStreet"`
-	AddressCity       string      `json:"addressCity"`
-	AddressState      string      `json:"addressState"`
-	AddressZipcode    string      `json:"addressZipcode"`
-	Latitude          float64     `json:"latLong_latitude"`
-	Longitude         float64     `json:"latLong_longitude"`
-	Price             json.Number `json:"unformattedPrice"`
-	PriceText         string      `json:"price"`
-	Beds              json.Number `json:"beds"`
-	Baths             float64     `json:"baths"`
-	Area              json.Number `json:"area"`
-	HomeType          string      `json:"hdpData_homeInfo_homeType"`
-	HomeStatus        string      `json:"hdpData_homeInfo_homeStatus"`
-	DetailURL         string      `json:"detailUrl"`
-	ImgSrc            string      `json:"imgSrc"`
-	DaysOnZillow      json.Number `json:"days"`
+	ZPID           json.Number `json:"zpid"`
+	Address        string      `json:"address"`
+	AddressStreet  string      `json:"addressStreet"`
+	AddressCity    string      `json:"addressCity"`
+	AddressState   string      `json:"addressState"`
+	AddressZipcode string      `json:"addressZipcode"`
+	Latitude       float64     `json:"latLong_latitude"`
+	Longitude      float64     `json:"latLong_longitude"`
+	Price          json.Number `json:"unformattedPrice"`
+	PriceText      string      `json:"price"`
+	Beds           json.Number `json:"beds"`
+	Baths          float64     `json:"baths"`
+	Area           json.Number `json:"area"`
+	HomeType       string      `json:"hdpData_homeInfo_homeType"`
+	HomeStatus     string      `json:"hdpData_homeInfo_homeStatus"`
+	DetailURL      string      `json:"detailUrl"`
+	ImgSrc         string      `json:"imgSrc"`
+	DaysOnZillow   json.Number `json:"days"`
 }
 
 func (r rawListing) toListing() Listing {
