@@ -36,26 +36,26 @@ const DefaultEnvCookie = "ZILLOW_COOKIE"
 type EndpointKey string
 
 const (
-	EndpointSearch                EndpointKey = "search"
-	EndpointPropertyGraphQL       EndpointKey = "propertyGraphQL"
-	EndpointSavedHomes            EndpointKey = "savedHomes"
-	EndpointSavedHomeAdd          EndpointKey = "savedHomeAdd"
-	EndpointSavedHomeRemove       EndpointKey = "savedHomeRemove"
-	EndpointSavedSearches         EndpointKey = "savedSearches"
-	EndpointSavedSearchCreate     EndpointKey = "savedSearchCreate"
-	EndpointSavedSearchDelete     EndpointKey = "savedSearchDelete"
-	EndpointInboxList             EndpointKey = "inboxList"
-	EndpointInboxThread           EndpointKey = "inboxThread"
-	EndpointInboxSend             EndpointKey = "inboxSend"
-	EndpointInboxMarkRead         EndpointKey = "inboxMarkRead"
-	EndpointContactAgent          EndpointKey = "contactAgent"
-	EndpointRentalListings        EndpointKey = "rentalListings"
-	EndpointRentalApplications    EndpointKey = "rentalApplications"
-	EndpointRentalAppDecision     EndpointKey = "rentalAppDecision"
-	EndpointRentalInboxList       EndpointKey = "rentalInboxList"
-	EndpointRentalInboxThread     EndpointKey = "rentalInboxThread"
-	EndpointRentalInboxSend       EndpointKey = "rentalInboxSend"
-	EndpointWhoAmI                EndpointKey = "whoAmI"
+	EndpointSearch             EndpointKey = "search"
+	EndpointPropertyGraphQL    EndpointKey = "propertyGraphQL"
+	EndpointSavedHomes         EndpointKey = "savedHomes"
+	EndpointSavedHomeAdd       EndpointKey = "savedHomeAdd"
+	EndpointSavedHomeRemove    EndpointKey = "savedHomeRemove"
+	EndpointSavedSearches      EndpointKey = "savedSearches"
+	EndpointSavedSearchCreate  EndpointKey = "savedSearchCreate"
+	EndpointSavedSearchDelete  EndpointKey = "savedSearchDelete"
+	EndpointInboxList          EndpointKey = "inboxList"
+	EndpointInboxThread        EndpointKey = "inboxThread"
+	EndpointInboxSend          EndpointKey = "inboxSend"
+	EndpointInboxMarkRead      EndpointKey = "inboxMarkRead"
+	EndpointContactAgent       EndpointKey = "contactAgent"
+	EndpointRentalListings     EndpointKey = "rentalListings"
+	EndpointRentalApplications EndpointKey = "rentalApplications"
+	EndpointRentalAppDecision  EndpointKey = "rentalAppDecision"
+	EndpointRentalInboxList    EndpointKey = "rentalInboxList"
+	EndpointRentalInboxThread  EndpointKey = "rentalInboxThread"
+	EndpointRentalInboxSend    EndpointKey = "rentalInboxSend"
+	EndpointWhoAmI             EndpointKey = "whoAmI"
 )
 
 // defaultEndpoints maps each EndpointKey to the path observed in the
@@ -64,26 +64,26 @@ const (
 // network-tab traces; pin them against your own session if you see
 // ErrEndpointDrift.
 var defaultEndpoints = map[EndpointKey]string{
-	EndpointSearch:            "https://www.zillow.com/async-create-search-page-state",
-	EndpointPropertyGraphQL:   "https://www.zillow.com/graphql/",
-	EndpointWhoAmI:            "https://www.zillow.com/user/api/whoami",
-	EndpointSavedHomes:        "https://www.zillow.com/myzillow/v3/getSavedHomes",
-	EndpointSavedHomeAdd:      "https://www.zillow.com/myzillow/v3/addFavorite",
-	EndpointSavedHomeRemove:   "https://www.zillow.com/myzillow/v3/removeFavorite",
-	EndpointSavedSearches:     "https://www.zillow.com/myzillow/v3/getSavedSearches",
-	EndpointSavedSearchCreate: "https://www.zillow.com/myzillow/v3/createSavedSearch",
-	EndpointSavedSearchDelete: "https://www.zillow.com/myzillow/v3/deleteSavedSearch",
-	EndpointInboxList:         "https://www.zillow.com/messaging/v2/conversations",
-	EndpointInboxThread:       "https://www.zillow.com/messaging/v2/conversations/{id}/messages",
-	EndpointInboxSend:         "https://www.zillow.com/messaging/v2/conversations/{id}/messages",
-	EndpointInboxMarkRead:     "https://www.zillow.com/messaging/v2/conversations/{id}/read",
-	EndpointContactAgent:      "https://www.zillow.com/profile-form/api/v1/lead",
-	EndpointRentalListings:    "https://www.zillow.com/rental-manager/api/properties",
+	EndpointSearch:             "https://www.zillow.com/async-create-search-page-state",
+	EndpointPropertyGraphQL:    "https://www.zillow.com/graphql/",
+	EndpointWhoAmI:             "https://www.zillow.com/user/api/whoami",
+	EndpointSavedHomes:         "https://www.zillow.com/myzillow/v3/getSavedHomes",
+	EndpointSavedHomeAdd:       "https://www.zillow.com/myzillow/v3/addFavorite",
+	EndpointSavedHomeRemove:    "https://www.zillow.com/myzillow/v3/removeFavorite",
+	EndpointSavedSearches:      "https://www.zillow.com/myzillow/v3/getSavedSearches",
+	EndpointSavedSearchCreate:  "https://www.zillow.com/myzillow/v3/createSavedSearch",
+	EndpointSavedSearchDelete:  "https://www.zillow.com/myzillow/v3/deleteSavedSearch",
+	EndpointInboxList:          "https://www.zillow.com/messaging/v2/conversations",
+	EndpointInboxThread:        "https://www.zillow.com/messaging/v2/conversations/{id}/messages",
+	EndpointInboxSend:          "https://www.zillow.com/messaging/v2/conversations/{id}/messages",
+	EndpointInboxMarkRead:      "https://www.zillow.com/messaging/v2/conversations/{id}/read",
+	EndpointContactAgent:       "https://www.zillow.com/profile-form/api/v1/lead",
+	EndpointRentalListings:     "https://www.zillow.com/rental-manager/api/properties",
 	EndpointRentalApplications: "https://www.zillow.com/rental-manager/api/applications",
-	EndpointRentalAppDecision: "https://www.zillow.com/rental-manager/api/applications/{id}/decision",
-	EndpointRentalInboxList:   "https://www.zillow.com/rental-manager/api/messages/threads",
-	EndpointRentalInboxThread: "https://www.zillow.com/rental-manager/api/messages/threads/{id}",
-	EndpointRentalInboxSend:   "https://www.zillow.com/rental-manager/api/messages/threads/{id}/send",
+	EndpointRentalAppDecision:  "https://www.zillow.com/rental-manager/api/applications/{id}/decision",
+	EndpointRentalInboxList:    "https://www.zillow.com/rental-manager/api/messages/threads",
+	EndpointRentalInboxThread:  "https://www.zillow.com/rental-manager/api/messages/threads/{id}",
+	EndpointRentalInboxSend:    "https://www.zillow.com/rental-manager/api/messages/threads/{id}/send",
 }
 
 // Config configures a Client. Exactly one of CookieFile, CookieHeader,
@@ -370,4 +370,3 @@ const defaultUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) " +
 // Zillow rotates these; override with WithPropertyQueryID if drift
 // causes ErrEndpointDrift.
 const defaultPropertyQueryID = "5dba8c87f4af5c5d4b3b8b3a8c4f6e9b"
-

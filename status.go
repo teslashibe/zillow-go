@@ -26,10 +26,10 @@ func (c *Client) Status(ctx context.Context) (StatusReport, error) {
 	}
 	var raw struct {
 		User struct {
-			ZUID  string `json:"zuid"`
-			Email string `json:"emailAddress"`
-			Name  string `json:"displayName"`
-			IsLoggedIn bool `json:"isLoggedIn"`
+			ZUID       string `json:"zuid"`
+			Email      string `json:"emailAddress"`
+			Name       string `json:"displayName"`
+			IsLoggedIn bool   `json:"isLoggedIn"`
 		} `json:"user"`
 		// Some Zillow whoami variants return a flat shape; tolerate it.
 		ZUID       string `json:"zuid"`

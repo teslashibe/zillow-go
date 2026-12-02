@@ -174,12 +174,12 @@ func (t rawThread) toThread() InboxThread {
 }
 
 type rawMessage struct {
-	ID         string `json:"id"`
-	Sender     string `json:"senderDisplayName"`
-	IsFromMe   bool   `json:"isFromMe"`
-	Body       string `json:"body"`
-	SentAt     int64  `json:"sentEpochMs"`
-	IsRead     bool   `json:"isRead"`
+	ID       string `json:"id"`
+	Sender   string `json:"senderDisplayName"`
+	IsFromMe bool   `json:"isFromMe"`
+	Body     string `json:"body"`
+	SentAt   int64  `json:"sentEpochMs"`
+	IsRead   bool   `json:"isRead"`
 }
 
 func (m rawMessage) toMessage(threadID string) InboxMessage {

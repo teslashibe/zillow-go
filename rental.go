@@ -20,16 +20,16 @@ func (c *Client) RentalListListings(ctx context.Context) ([]RentalListing, error
 	}
 	var raw struct {
 		Properties []struct {
-			ID         string  `json:"id"`
-			ZPID       int     `json:"zpid"`
-			Street     string  `json:"streetAddress"`
-			City       string  `json:"city"`
-			State      string  `json:"state"`
-			Status     string  `json:"status"`
-			Rent       int     `json:"rent"`
-			Beds       int     `json:"bedrooms"`
-			Baths      float64 `json:"bathrooms"`
-			Sqft       int     `json:"livingArea"`
+			ID     string  `json:"id"`
+			ZPID   int     `json:"zpid"`
+			Street string  `json:"streetAddress"`
+			City   string  `json:"city"`
+			State  string  `json:"state"`
+			Status string  `json:"status"`
+			Rent   int     `json:"rent"`
+			Beds   int     `json:"bedrooms"`
+			Baths  float64 `json:"bathrooms"`
+			Sqft   int     `json:"livingArea"`
 		} `json:"properties"`
 	}
 	if err := c.doer.Get(ctx, endpoint, &raw); err != nil {
@@ -74,16 +74,16 @@ func (c *Client) RentalListApplications(ctx context.Context, p RentalApplication
 	}
 	var raw struct {
 		Applications []struct {
-			ID            string `json:"id"`
-			ListingID     string `json:"listingId"`
-			ApplicantID   string `json:"applicantId"`
-			Name          string `json:"applicantName"`
-			Email         string `json:"applicantEmail"`
-			Phone         string `json:"applicantPhone"`
-			Status        string `json:"status"`
-			SubmittedAt   int64  `json:"submittedEpochMs"`
-			Income        int    `json:"reportedIncome"`
-			CreditScore   int    `json:"creditScore"`
+			ID          string `json:"id"`
+			ListingID   string `json:"listingId"`
+			ApplicantID string `json:"applicantId"`
+			Name        string `json:"applicantName"`
+			Email       string `json:"applicantEmail"`
+			Phone       string `json:"applicantPhone"`
+			Status      string `json:"status"`
+			SubmittedAt int64  `json:"submittedEpochMs"`
+			Income      int    `json:"reportedIncome"`
+			CreditScore int    `json:"creditScore"`
 		} `json:"applications"`
 	}
 	if err := c.doer.Get(ctx, endpoint, &raw); err != nil {

@@ -15,13 +15,13 @@ const (
 type HomeType string
 
 const (
-	HomeTypeHouse      HomeType = "house"
-	HomeTypeCondo      HomeType = "condo"
-	HomeTypeTownhouse  HomeType = "townhouse"
-	HomeTypeMultiFam   HomeType = "multifamily"
-	HomeTypeApartment  HomeType = "apartment"
-	HomeTypeManufHome  HomeType = "manufactured"
-	HomeTypeLot        HomeType = "lot"
+	HomeTypeHouse     HomeType = "house"
+	HomeTypeCondo     HomeType = "condo"
+	HomeTypeTownhouse HomeType = "townhouse"
+	HomeTypeMultiFam  HomeType = "multifamily"
+	HomeTypeApartment HomeType = "apartment"
+	HomeTypeManufHome HomeType = "manufactured"
+	HomeTypeLot       HomeType = "lot"
 )
 
 // SearchFilter narrows a Search call. Zero-valued fields are ignored.
@@ -91,11 +91,11 @@ type Listing struct {
 
 // SearchResult is the return shape for Search.
 type SearchResult struct {
-	Listings    []Listing `json:"listings"`
-	Total       int       `json:"total"`
-	Page        int       `json:"page"`
-	HasMore     bool      `json:"hasMore"`
-	MapBounds   MapBounds `json:"mapBounds,omitempty"`
+	Listings  []Listing `json:"listings"`
+	Total     int       `json:"total"`
+	Page      int       `json:"page"`
+	HasMore   bool      `json:"hasMore"`
+	MapBounds MapBounds `json:"mapBounds,omitempty"`
 }
 
 // Property is a deep property record returned by GetProperty.
@@ -135,12 +135,12 @@ type SavedHome struct {
 
 // SavedSearch is a stored search query that can fire alerts.
 type SavedSearch struct {
-	ID            string        `json:"id"`
-	Name          string        `json:"name,omitempty"`
-	Query         string        `json:"query,omitempty"`
-	Filter        SearchFilter  `json:"filter,omitempty"`
-	AlertCadence  string        `json:"alertCadence,omitempty"` // "instant", "daily", "weekly", "off"
-	CreatedAt     time.Time     `json:"createdAt,omitempty"`
+	ID           string       `json:"id"`
+	Name         string       `json:"name,omitempty"`
+	Query        string       `json:"query,omitempty"`
+	Filter       SearchFilter `json:"filter,omitempty"`
+	AlertCadence string       `json:"alertCadence,omitempty"` // "instant", "daily", "weekly", "off"
+	CreatedAt    time.Time    `json:"createdAt,omitempty"`
 }
 
 // InboxThread is a conversation in the consumer messaging inbox.
@@ -156,13 +156,13 @@ type InboxThread struct {
 
 // InboxMessage is a single message in a thread.
 type InboxMessage struct {
-	ID        string    `json:"id"`
-	ThreadID  string    `json:"threadId"`
-	Sender    string    `json:"sender,omitempty"`
-	IsFromMe  bool      `json:"isFromMe"`
-	Body      string    `json:"body,omitempty"`
-	SentAt    time.Time `json:"sentAt"`
-	IsRead    bool      `json:"isRead"`
+	ID       string    `json:"id"`
+	ThreadID string    `json:"threadId"`
+	Sender   string    `json:"sender,omitempty"`
+	IsFromMe bool      `json:"isFromMe"`
+	Body     string    `json:"body,omitempty"`
+	SentAt   time.Time `json:"sentAt"`
+	IsRead   bool      `json:"isRead"`
 }
 
 // RentalListing is a property the authenticated user manages on Zillow
@@ -244,9 +244,9 @@ type DeleteSavedSearchParams struct {
 }
 
 type InboxListParams struct {
-	Limit       int
-	Cursor      string
-	OnlyUnread  bool
+	Limit      int
+	Cursor     string
+	OnlyUnread bool
 }
 
 type InboxThreadParams struct {

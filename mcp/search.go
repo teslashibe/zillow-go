@@ -49,7 +49,7 @@ func search(ctx context.Context, c *zillow.Client, in SearchInput) (any, error) 
 			MinBathrooms: in.MinBathrooms, MaxBathrooms: in.MaxBathrooms,
 			MinSqft: in.MinSqft, MaxSqft: in.MaxSqft,
 			MinYearBuilt: in.MinYearBuilt, MaxYearBuilt: in.MaxYearBuilt,
-			HomeTypes:    homeTypes,
+			HomeTypes:     homeTypes,
 			OpenHouseOnly: in.OpenHouseOnly, NewConstruct: in.NewConstruct,
 			PriceReduced: in.PriceReduced,
 		},
